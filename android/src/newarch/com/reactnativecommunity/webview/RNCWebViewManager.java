@@ -16,6 +16,7 @@ import com.facebook.react.viewmanagers.RNCWebViewManagerInterface;
 import com.facebook.react.views.scroll.ScrollEventType;
 import com.reactnativecommunity.webview.events.TopCustomMenuSelectionEvent;
 import com.reactnativecommunity.webview.events.TopHttpErrorEvent;
+import com.reactnativecommunity.webview.events.TopKeyboardContentEvent;
 import com.reactnativecommunity.webview.events.TopLoadingErrorEvent;
 import com.reactnativecommunity.webview.events.TopLoadingFinishEvent;
 import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
@@ -211,6 +212,18 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
     @ReactProp(name = "hasOnOpenWindowEvent")
     public void setHasOnOpenWindowEvent(RNCWebViewWrapper view, boolean hasEvent) {
         mRNCWebViewManagerImpl.setHasOnOpenWindowEvent(view, hasEvent);
+    }
+
+    @Override
+    @ReactProp(name = "keyboardContentMimeTypes")
+    public void setKeyboardContentMimeTypes(RNCWebViewWrapper view, @Nullable ReadableArray value) {
+        mRNCWebViewManagerImpl.setKeyboardContentMimeTypes(view, value);
+    }
+
+    @Override
+    @ReactProp(name = "keyboardContentMaxBytes")
+    public void setKeyboardContentMaxBytes(RNCWebViewWrapper view, double value) {
+        mRNCWebViewManagerImpl.setKeyboardContentMaxBytes(view, value);
     }
 
     @Override
@@ -511,7 +524,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
   @Override
     protected void addEventEmitters(@NonNull ThemedReactContext reactContext, RNCWebViewWrapper view) {
         // Do not register default touch emitter and let WebView implementation handle touches
-        view.getWebView().setWebViewClient(new RNCWebViewClient());
+        view.getWebView().setWebViewClient(new RNCWebViewClient(reactContext));
     }
 
     @Override
@@ -533,6 +546,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
         export.put(TopHttpErrorEvent.EVENT_NAME, MapBuilder.of("registrationName", "onHttpError"));
         export.put(TopRenderProcessGoneEvent.EVENT_NAME, MapBuilder.of("registrationName", "onRenderProcessGone"));
         export.put(TopCustomMenuSelectionEvent.EVENT_NAME, MapBuilder.of("registrationName", "onCustomMenuSelection"));
+        export.put(TopKeyboardContentEvent.EVENT_NAME, MapBuilder.of("registrationName", "onKeyboardContent"));
         export.put(TopOpenWindowEvent.EVENT_NAME, MapBuilder.of("registrationName", "onOpenWindow"));
         return export;
     }

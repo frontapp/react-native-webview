@@ -12,6 +12,7 @@ import {
   defaultOriginWhitelist,
   defaultRenderError,
   defaultRenderLoading,
+  omitKeyboardContentProps,
   useWebViewLogic,
 } from './WebViewShared';
 import { MacOSWebViewProps, WebViewSourceUri } from './WebViewTypes';
@@ -195,7 +196,7 @@ const WebViewComponent = forwardRef<{}, MacOSWebViewProps>(
     const webView = (
       <NativeWebView
         key="webViewKey"
-        {...otherProps}
+        {...omitKeyboardContentProps(otherProps)}
         javaScriptEnabled={javaScriptEnabled}
         cacheEnabled={cacheEnabled}
         useSharedProcessPool={useSharedProcessPool}

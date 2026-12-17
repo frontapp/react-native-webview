@@ -655,6 +655,17 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
       }
     }
 
+    fun setKeyboardContentMimeTypes(viewWrapper: RNCWebViewWrapper, value: ReadableArray?) {
+        val mimeTypes = value?.let { types ->
+            (0 until types.size()).mapNotNull(types::getString).toTypedArray()
+        }
+        viewWrapper.webView.setKeyboardContentMimeTypes(mimeTypes)
+    }
+
+    fun setKeyboardContentMaxBytes(viewWrapper: RNCWebViewWrapper, value: Double) {
+        viewWrapper.webView.setKeyboardContentMaxBytes(value)
+    }
+
     fun setMenuCustomItems(viewWrapper: RNCWebViewWrapper, value: ReadableArray?) {
         val view = viewWrapper.webView
         when (value) {

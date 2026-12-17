@@ -2,6 +2,7 @@ import escapeStringRegexp from 'escape-string-regexp';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Linking, View, ActivityIndicator, Text, Platform } from 'react-native';
 import {
+  AndroidWebViewProps,
   OnShouldStartLoadWithRequest,
   ShouldStartLoadRequestEvent,
   WebViewError,
@@ -18,6 +19,22 @@ import {
 import styles from './WebView.styles';
 
 const defaultOriginWhitelist = ['http://*', 'https://*'] as const;
+
+export const omitKeyboardContentProps = <Props extends object>(
+  props: Props &
+    Pick<
+      AndroidWebViewProps,
+      | 'keyboardContentMimeTypes'
+      | 'keyboardContentMaxBytes'
+      | 'onKeyboardContent'
+    >
+) => {
+  const nativeProps = { ...props };
+  delete nativeProps.keyboardContentMimeTypes;
+  delete nativeProps.keyboardContentMaxBytes;
+  delete nativeProps.onKeyboardContent;
+  return nativeProps;
+};
 
 const extractOrigin = (url: string): string => {
   const result = /^[A-Za-z][A-Za-z0-9+\-.]+:(\/\/)?[^/]*/.exec(url);

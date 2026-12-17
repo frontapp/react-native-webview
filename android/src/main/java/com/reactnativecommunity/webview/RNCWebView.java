@@ -1,14 +1,22 @@
 package com.reactnativecommunity.webview;
 
 import android.annotation.SuppressLint;
+import android.content.ClipDescription;
+import android.content.ContentResolver;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
+import android.util.Base64;
+import android.util.Base64OutputStream;
 import android.view.ActionMode;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -17,6 +25,9 @@ import android.webkit.WebViewClient;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.inputmethod.EditorInfoCompat;
+import androidx.core.view.inputmethod.InputConnectionCompat;
+import androidx.core.view.inputmethod.InputContentInfoCompat;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
@@ -35,20 +46,38 @@ import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.UIManagerHelper;
 import com.facebook.react.uimanager.events.ContentSizeChangeEvent;
 import com.facebook.react.uimanager.events.Event;
+import com.facebook.react.uimanager.events.EventDispatcher;
 import com.facebook.react.views.scroll.OnScrollDispatchHelper;
 import com.facebook.react.views.scroll.ScrollEvent;
 import com.facebook.react.views.scroll.ScrollEventType;
 import com.reactnativecommunity.webview.events.TopCustomMenuSelectionEvent;
+import com.reactnativecommunity.webview.events.TopKeyboardContentEvent;
 import com.reactnativecommunity.webview.events.TopMessageEvent;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class RNCWebView extends WebView implements LifecycleEventListener {
+    private static final long DEFAULT_KEYBOARD_CONTENT_MAX_BYTES = 25L * 1024 * 1024;
+    private static final String KEYBOARD_CONTENT_ERROR_TOO_LARGE = "tooLarge";
+    private static final String KEYBOARD_CONTENT_ERROR_READ_FAILED = "readFailed";
+    private static final String KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED = "permissionDenied";
+    private static final Executor KEYBOARD_CONTENT_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private final AtomicReference<String[]> keyboardContentMimeTypes = new AtomicReference<>();
+    private volatile long keyboardContentMaxBytes = DEFAULT_KEYBOARD_CONTENT_MAX_BYTES;
+
     protected @Nullable
     String injectedJS;
     protected @Nullable
@@ -109,6 +138,146 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
 
     public void setNestedScrollEnabled(boolean nestedScrollEnabled) {
         this.nestedScrollEnabled = nestedScrollEnabled;
+    }
+
+    public void setKeyboardContentMimeTypes(@Nullable String[] mimeTypes) {
+        keyboardContentMimeTypes.set(mimeTypes);
+    }
+
+    /** Values that are not a positive number reset the cap to its 25 MB default. */
+    public void setKeyboardContentMaxBytes(double maxBytes) {
+        keyboardContentMaxBytes = maxBytes >= 1 && maxBytes < Long.MAX_VALUE
+            ? (long) maxBytes
+            : DEFAULT_KEYBOARD_CONTENT_MAX_BYTES;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        InputConnection inputConnection = super.onCreateInputConnection(outAttrs);
+        AtomicReference<String[]> acceptedTypes = keyboardContentMimeTypes;
+        String[] mimeTypes = acceptedTypes.get();
+        if (inputConnection == null || mimeTypes == null || mimeTypes.length == 0) {
+            return inputConnection;
+        }
+
+        EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes);
+        ContentResolver resolver = getContext().getContentResolver();
+        long maxBytes = keyboardContentMaxBytes;
+        // The callback can run on Chromium's IME thread. Capture the resolver and the cap here.
+        return InputConnectionCompat.createWrapper(inputConnection, outAttrs, (contentInfo, flags, opts) -> {
+            String mimeType = findKeyboardContentMimeType(contentInfo.getDescription(), acceptedTypes.get());
+            if (mimeType == null || !ContentResolver.SCHEME_CONTENT.equals(contentInfo.getContentUri().getScheme())) {
+                return false;
+            }
+
+            boolean grantReadPermission = (flags & InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
+            if (grantReadPermission) {
+                try {
+                    contentInfo.requestPermission();
+                } catch (RuntimeException e) {
+                    postKeyboardContentError(KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED, "Could not obtain permission to read keyboard content.", null, 0);
+                    return false;
+                }
+            }
+
+            KEYBOARD_CONTENT_EXECUTOR.execute(() -> readKeyboardContent(resolver, contentInfo, mimeType, maxBytes, grantReadPermission));
+            return true;
+        });
+    }
+
+    @Nullable
+    private static String findKeyboardContentMimeType(ClipDescription description, @Nullable String[] acceptedTypes) {
+        if (acceptedTypes == null) {
+            return null;
+        }
+
+        for (int i = 0; i < description.getMimeTypeCount(); i++) {
+            String mimeType = description.getMimeType(i);
+            for (String acceptedType : acceptedTypes) {
+                if (ClipDescription.compareMimeTypes(mimeType, acceptedType)) {
+                    return mimeType;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void readKeyboardContent(ContentResolver resolver, InputContentInfoCompat contentInfo, String mimeType, long maxBytes, boolean releasePermission) {
+        ByteArrayOutputStream dataUrl = new ByteArrayOutputStream();
+        long size = 0;
+        try {
+            dataUrl.write(("data:" + mimeType + ";base64,").getBytes(StandardCharsets.US_ASCII));
+            try (InputStream input = resolver.openInputStream(contentInfo.getContentUri());
+                 Base64OutputStream output = new Base64OutputStream(dataUrl, Base64.NO_WRAP)) {
+                if (input == null) {
+                    throw new IOException("Content provider returned no stream.");
+                }
+
+                byte[] buffer = new byte[8192];
+                int bytesRead;
+                // Read at most one byte past the cap, which is enough to know the content is too large.
+                while ((bytesRead = input.read(buffer, 0, (int) Math.min(buffer.length, maxBytes - size + 1))) != -1) {
+                    size += bytesRead;
+                    if (size > maxBytes) {
+                        break;
+                    }
+                    output.write(buffer, 0, bytesRead);
+                }
+            }
+
+            if (size > maxBytes) {
+                postKeyboardContentError(KEYBOARD_CONTENT_ERROR_TOO_LARGE, "Keyboard content exceeds the " + maxBytes + " byte limit.", mimeType, size);
+            } else {
+                postKeyboardContentSuccess(dataUrl.toString(StandardCharsets.US_ASCII.name()), mimeType, size);
+            }
+        } catch (IOException | RuntimeException e) {
+            postKeyboardContentError(KEYBOARD_CONTENT_ERROR_READ_FAILED, "Could not read keyboard content.", null, 0);
+        } finally {
+            if (releasePermission) {
+                try {
+                    contentInfo.releasePermission();
+                } catch (RuntimeException e) {
+                    FLog.w("RNCWebView", "Could not release keyboard content permission.");
+                }
+            }
+        }
+    }
+
+    private void postKeyboardContentSuccess(String dataUrl, String mimeType, long size) {
+        WritableMap event = Arguments.createMap();
+        event.putString("dataUrl", dataUrl);
+        event.putString("mimeType", mimeType);
+        event.putDouble("size", size);
+        postKeyboardContentEvent(event);
+    }
+
+    /** `mimeType` and `size` are only known, and only sent, when the content is too large. */
+    private void postKeyboardContentError(String errorCode, String error, @Nullable String mimeType, long size) {
+        WritableMap event = Arguments.createMap();
+        event.putString("errorCode", errorCode);
+        event.putString("error", error);
+        if (mimeType != null) {
+            event.putString("mimeType", mimeType);
+            event.putDouble("size", size);
+        }
+        postKeyboardContentEvent(event);
+    }
+
+    private void postKeyboardContentEvent(WritableMap event) {
+        MAIN_HANDLER.post(() -> {
+            int reactTag = RNCWebViewWrapper.getReactTagFromWebView(this);
+            if (reactTag == View.NO_ID) {
+                return;
+            }
+
+            ThemedReactContext reactContext = getThemedReactContext();
+            EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(reactContext, reactTag);
+            if (dispatcher == null) {
+                return;
+            }
+
+            dispatcher.dispatchEvent(new TopKeyboardContentEvent(UIManagerHelper.getSurfaceId(reactContext), reactTag, event));
+        });
     }
 
     @Override

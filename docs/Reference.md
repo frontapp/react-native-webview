@@ -16,6 +16,9 @@ This document lays out the current public properties and methods for the React N
 - [`nativeConfig`](Reference.md#nativeconfig)
 - [`onError`](Reference.md#onerror)
 - [`onRenderProcessGone`](Reference.md#onRenderProcessGone)
+- [`keyboardContentMimeTypes`](Reference.md#keyboardContentMimeTypes)
+- [`keyboardContentMaxBytes`](Reference.md#keyboardContentMaxBytes)
+- [`onKeyboardContent`](Reference.md#onKeyboardContent)
 - [`onLoad`](Reference.md#onload)
 - [`onLoadEnd`](Reference.md#onloadend)
 - [`onLoadStart`](Reference.md#onloadstart)
@@ -572,6 +575,42 @@ Function passed to `onRenderProcessGone` is called with a SyntheticEvent wrappin
 ```
 didCrash
 ```
+---
+
+### `keyboardContentMimeTypes`[⬆](#props-index)
+
+MIME types the WebView advertises to Android keyboards for `commitContent` insertion when it creates an input connection. For example, `['image/*']` enables image insertion from supported keyboards. An unset prop or an empty array disables keyboard content insertion. Normal clipboard paste continues to use the page's `paste` event.
+
+| Type     | Required | Platform |
+| -------- | -------- | -------- |
+| string[] | No       | Android  |
+
+---
+
+### `keyboardContentMaxBytes`[⬆](#props-index)
+
+Maximum size in bytes of content read from the keyboard through `commitContent`. Larger content is not read past the limit and `onKeyboardContent` receives `errorCode: 'tooLarge'`. Defaults to 25 MB (26214400) when unset or not a positive number. The content is held in memory as Base64 before it reaches JavaScript, so keep this limit modest.
+
+| Type   | Required | Platform |
+| ------ | -------- | -------- |
+| number | No       | Android  |
+
+---
+
+### `onKeyboardContent`[⬆](#props-index)
+
+Called when the Android keyboard commits content matching `keyboardContentMimeTypes`. On success, `nativeEvent` contains `dataUrl` (a Base64 data URL), `mimeType` (the matching MIME type), and `size` (the decoded byte length).
+
+On failure, `nativeEvent` contains `error` (a message) and `errorCode`:
+
+- `tooLarge`: the content exceeds `keyboardContentMaxBytes`. `mimeType` and `size` (the bytes read before stopping, which is more than the limit) are also set.
+- `readFailed`: the content could not be read.
+- `permissionDenied`: the app could not obtain permission to read the content.
+
+| Type     | Required | Platform |
+| -------- | -------- | -------- |
+| function | No       | Android  |
+
 ---
 
 ### `onMessage`[⬆](#props-index)

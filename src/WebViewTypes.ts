@@ -130,6 +130,21 @@ export interface WebViewRenderProcessGoneDetail {
   didCrash: boolean;
 }
 
+export type WebViewKeyboardContentErrorCode =
+  | 'tooLarge'
+  | 'readFailed'
+  | 'permissionDenied';
+
+export interface WebViewKeyboardContent {
+  dataUrl?: string;
+  /** Also set when `errorCode` is `tooLarge`. */
+  mimeType?: string;
+  /** Decoded bytes. When `errorCode` is `tooLarge`, the bytes read before giving up (more than the cap). */
+  size?: number;
+  error?: string;
+  errorCode?: WebViewKeyboardContentErrorCode;
+}
+
 export interface WebViewOpenWindow {
   targetUrl: string;
 }
@@ -156,6 +171,9 @@ export type WebViewHttpErrorEvent = NativeSyntheticEvent<WebViewHttpError>;
 
 export type WebViewRenderProcessGoneEvent =
   NativeSyntheticEvent<WebViewRenderProcessGoneDetail>;
+
+export type WebViewKeyboardContentEvent =
+  NativeSyntheticEvent<WebViewKeyboardContent>;
 
 export type WebViewOpenWindowEvent = NativeSyntheticEvent<WebViewOpenWindow>;
 
@@ -953,6 +971,27 @@ export interface AndroidWebViewProps extends WebViewSharedProps {
    * Works only on Android (minimum API level 26).
    */
   onRenderProcessGone?: (event: WebViewRenderProcessGoneEvent) => void;
+
+  /**
+   * MIME types advertised to the Android keyboard for content insertion via
+   * `commitContent`, for example `['image/*']`. Leave unset or empty to disable.
+   * @platform android
+   */
+  keyboardContentMimeTypes?: string[];
+
+  /**
+   * Maximum size in bytes of content read from the keyboard. Larger content is
+   * rejected with `errorCode: 'tooLarge'`. Defaults to 25 MB when unset or not a
+   * positive number.
+   * @platform android
+   */
+  keyboardContentMaxBytes?: number;
+
+  /**
+   * Called when the keyboard commits content matching `keyboardContentMimeTypes`.
+   * @platform android
+   */
+  onKeyboardContent?: (event: WebViewKeyboardContentEvent) => void;
 
   /**
    * Function that is invoked when the `WebView` should open a new window.

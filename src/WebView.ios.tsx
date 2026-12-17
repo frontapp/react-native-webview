@@ -14,6 +14,7 @@ import {
   defaultOriginWhitelist,
   defaultRenderError,
   defaultRenderLoading,
+  omitKeyboardContentProps,
   useWebViewLogic,
 } from './WebViewShared';
 import {
@@ -231,7 +232,7 @@ const WebViewComponent = forwardRef<{}, IOSWebViewProps>(
     const webView = (
       <NativeWebView
         key="webViewKey"
-        {...otherProps}
+        {...omitKeyboardContentProps(otherProps)}
         fraudulentWebsiteWarningEnabled={fraudulentWebsiteWarningEnabled}
         javaScriptEnabled={javaScriptEnabled}
         cacheEnabled={cacheEnabled}

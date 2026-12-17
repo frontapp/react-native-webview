@@ -25,6 +25,7 @@ import {
   defaultOriginWhitelist,
   defaultRenderError,
   defaultRenderLoading,
+  omitKeyboardContentProps,
 } from './WebViewShared';
 import { NativeWebViewWindows, WindowsWebViewProps } from './WebViewTypes';
 
@@ -172,7 +173,7 @@ const WebViewComponent = forwardRef<{}, WindowsWebViewProps>(
     const webView = (
       <NativeWebView
         key="webViewKey"
-        {...otherProps}
+        {...omitKeyboardContentProps(otherProps)}
         messagingEnabled={typeof onMessageProp === 'function'}
         linkHandlingEnabled={typeof onOpenWindowProp === 'function'}
         onLoadingError={onLoadingError}

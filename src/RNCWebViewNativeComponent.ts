@@ -135,6 +135,13 @@ type ScrollEvent = Readonly<{
 type WebViewRenderProcessGoneEvent = Readonly<{
   didCrash: boolean;
 }>;
+type WebViewKeyboardContentEvent = Readonly<{
+  dataUrl?: string;
+  mimeType?: string;
+  size?: Double;
+  error?: string;
+  errorCode?: string;
+}>;
 
 type WebViewDownloadEvent = Readonly<{
   downloadUrl: string;
@@ -159,12 +166,16 @@ export interface NativeProps extends ViewProps {
   downloadingMessage?: string;
   forceDarkOn?: boolean;
   geolocationEnabled?: boolean;
+  keyboardContentMimeTypes?: ReadonlyArray<string>;
+  // 0 (the codegen default) means the native 25 MB default.
+  keyboardContentMaxBytes?: Double;
   lackPermissionToDownloadMessage?: string;
   messagingModuleName: string;
   minimumFontSize?: Int32;
   mixedContentMode?: WithDefault<'never' | 'always' | 'compatibility', 'never'>;
   nestedScrollEnabled?: boolean;
   onContentSizeChange?: DirectEventHandler<WebViewNativeEvent>;
+  onKeyboardContent?: DirectEventHandler<WebViewKeyboardContentEvent>;
   onRenderProcessGone?: DirectEventHandler<WebViewRenderProcessGoneEvent>;
   overScrollMode?: string;
   saveFormDataDisabled?: boolean;

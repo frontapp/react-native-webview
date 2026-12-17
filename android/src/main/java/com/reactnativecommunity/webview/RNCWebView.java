@@ -3,6 +3,8 @@ package com.reactnativecommunity.webview;
 import android.annotation.SuppressLint;
 import android.content.ClipDescription;
 import android.content.ContentResolver;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Handler;
@@ -73,6 +75,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
     private static final String KEYBOARD_CONTENT_ERROR_TOO_LARGE = "tooLarge";
     private static final String KEYBOARD_CONTENT_ERROR_READ_FAILED = "readFailed";
     private static final String KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED = "permissionDenied";
+    private static final String KEYBOARD_CONTENT_ERROR_UNSUPPORTED_TYPE = "unsupportedType";
     private static final Executor KEYBOARD_CONTENT_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private final AtomicReference<String[]> keyboardContentMimeTypes = new AtomicReference<>();
@@ -162,11 +165,16 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
 
         EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes);
         ContentResolver resolver = getContext().getContentResolver();
+        PackageManager packageManager = getContext().getPackageManager();
+        String packageName = getContext().getPackageName();
         long maxBytes = keyboardContentMaxBytes;
-        // The callback can run on Chromium's IME thread. Capture the resolver and the cap here.
+        // The callback can run on Chromium's IME thread. Capture the context-derived values and the cap here.
         return InputConnectionCompat.createWrapper(inputConnection, outAttrs, (contentInfo, flags, opts) -> {
-            String mimeType = findKeyboardContentMimeType(contentInfo.getDescription(), acceptedTypes.get());
-            if (mimeType == null || !ContentResolver.SCHEME_CONTENT.equals(contentInfo.getContentUri().getScheme())) {
+            String[] currentAcceptedTypes = acceptedTypes.get();
+            Uri contentUri = contentInfo.getContentUri();
+            if (!hasAcceptedMimeType(contentInfo.getDescription(), currentAcceptedTypes)
+                || !ContentResolver.SCHEME_CONTENT.equals(contentUri.getScheme())
+                || isOwnContentProvider(packageManager, packageName, contentUri)) {
                 return false;
             }
 
@@ -180,32 +188,60 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
                 }
             }
 
-            KEYBOARD_CONTENT_EXECUTOR.execute(() -> readKeyboardContent(resolver, contentInfo, mimeType, maxBytes, grantReadPermission));
+            KEYBOARD_CONTENT_EXECUTOR.execute(() -> readKeyboardContent(resolver, contentInfo, currentAcceptedTypes, maxBytes, grantReadPermission));
             return true;
         });
     }
 
+    /**
+     * The content is read with the app's own identity, so without this check a keyboard could point
+     * the app at one of its own private providers (a FileProvider over its files directory, say) and
+     * get a private file inserted as an image. A provider that does not resolve is not the app's own.
+     */
+    private static boolean isOwnContentProvider(PackageManager packageManager, String packageName, Uri uri) {
+        String authority = uri.getAuthority();
+        if (authority == null) {
+            return true;
+        }
+
+        ProviderInfo provider = packageManager.resolveContentProvider(authority, 0);
+        return provider != null && packageName.equals(provider.packageName);
+    }
+
+    private static boolean hasAcceptedMimeType(ClipDescription description, @Nullable String[] acceptedTypes) {
+        for (int i = 0; i < description.getMimeTypeCount(); i++) {
+            if (findAcceptedMimeType(description.getMimeType(i), acceptedTypes) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
-    private static String findKeyboardContentMimeType(ClipDescription description, @Nullable String[] acceptedTypes) {
-        if (acceptedTypes == null) {
+    private static String findAcceptedMimeType(@Nullable String mimeType, @Nullable String[] acceptedTypes) {
+        if (mimeType == null || acceptedTypes == null) {
             return null;
         }
 
-        for (int i = 0; i < description.getMimeTypeCount(); i++) {
-            String mimeType = description.getMimeType(i);
-            for (String acceptedType : acceptedTypes) {
-                if (ClipDescription.compareMimeTypes(mimeType, acceptedType)) {
-                    return mimeType;
-                }
+        for (String acceptedType : acceptedTypes) {
+            if (ClipDescription.compareMimeTypes(mimeType, acceptedType)) {
+                return mimeType;
             }
         }
         return null;
     }
 
-    private void readKeyboardContent(ContentResolver resolver, InputContentInfoCompat contentInfo, String mimeType, long maxBytes, boolean releasePermission) {
+    private void readKeyboardContent(ContentResolver resolver, InputContentInfoCompat contentInfo, @Nullable String[] acceptedTypes, long maxBytes, boolean releasePermission) {
         ByteArrayOutputStream dataUrl = new ByteArrayOutputStream();
         long size = 0;
         try {
+            // The keyboard declares the type in its description; trust the provider's type instead.
+            String mimeType = findAcceptedMimeType(resolver.getType(contentInfo.getContentUri()), acceptedTypes);
+            if (mimeType == null) {
+                postKeyboardContentError(KEYBOARD_CONTENT_ERROR_UNSUPPORTED_TYPE, "Keyboard content is not of an accepted type.", null, 0);
+                return;
+            }
+
             dataUrl.write(("data:" + mimeType + ";base64,").getBytes(StandardCharsets.US_ASCII));
             try (InputStream input = resolver.openInputStream(contentInfo.getContentUri());
                  Base64OutputStream output = new Base64OutputStream(dataUrl, Base64.NO_WRAP)) {

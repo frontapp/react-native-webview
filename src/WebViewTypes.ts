@@ -133,7 +133,8 @@ export interface WebViewRenderProcessGoneDetail {
 export type WebViewKeyboardContentErrorCode =
   | 'tooLarge'
   | 'readFailed'
-  | 'permissionDenied';
+  | 'permissionDenied'
+  | 'unsupportedType';
 
 export interface WebViewKeyboardContent {
   dataUrl?: string;

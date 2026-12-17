@@ -599,13 +599,16 @@ Maximum size in bytes of content read from the keyboard through `commitContent`.
 
 ### `onKeyboardContent`[⬆](#props-index)
 
-Called when the Android keyboard commits content matching `keyboardContentMimeTypes`. On success, `nativeEvent` contains `dataUrl` (a Base64 data URL), `mimeType` (the matching MIME type), and `size` (the decoded byte length).
+Called when the Android keyboard commits content matching `keyboardContentMimeTypes`. On success, `nativeEvent` contains `dataUrl` (a Base64 data URL), `mimeType` (the MIME type the content provider reports), and `size` (the decoded byte length).
 
 On failure, `nativeEvent` contains `error` (a message) and `errorCode`:
 
 - `tooLarge`: the content exceeds `keyboardContentMaxBytes`. `mimeType` and `size` (the bytes read before stopping, which is more than the limit) are also set.
 - `readFailed`: the content could not be read.
 - `permissionDenied`: the app could not obtain permission to read the content.
+- `unsupportedType`: the content provider reports a type that does not match `keyboardContentMimeTypes`. The type the keyboard declares is only used to pick which commits to consider; the provider's type is what is checked and returned.
+
+Content whose URI points at one of the app's own content providers is refused without an event, because the app reads keyboard content with its own permissions.
 
 | Type     | Required | Platform |
 | -------- | -------- | -------- |

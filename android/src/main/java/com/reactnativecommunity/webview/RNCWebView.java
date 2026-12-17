@@ -3,12 +3,15 @@ package com.reactnativecommunity.webview;
 import android.annotation.SuppressLint;
 import android.content.ClipDescription;
 import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.Base64OutputStream;
@@ -67,7 +70,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class RNCWebView extends WebView implements LifecycleEventListener {
@@ -76,7 +82,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
     private static final String KEYBOARD_CONTENT_ERROR_READ_FAILED = "readFailed";
     private static final String KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED = "permissionDenied";
     private static final String KEYBOARD_CONTENT_ERROR_UNSUPPORTED_TYPE = "unsupportedType";
-    private static final Executor KEYBOARD_CONTENT_EXECUTOR = Executors.newSingleThreadExecutor();
+    // Keep at most one read and two pending URI grants across WebViews.
+    private static final Executor KEYBOARD_CONTENT_EXECUTOR = new ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(2));
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private final AtomicReference<String[]> keyboardContentMimeTypes = new AtomicReference<>();
     private volatile long keyboardContentMaxBytes = DEFAULT_KEYBOARD_CONTENT_MAX_BYTES;
@@ -164,18 +172,19 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
         }
 
         EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes);
-        ContentResolver resolver = getContext().getContentResolver();
-        PackageManager packageManager = getContext().getPackageManager();
-        String packageName = getContext().getPackageName();
+        Context context = getContext().getApplicationContext();
         long maxBytes = keyboardContentMaxBytes;
-        // The callback can run on Chromium's IME thread. Capture the context-derived values and the cap here.
         return InputConnectionCompat.createWrapper(inputConnection, outAttrs, (contentInfo, flags, opts) -> {
             String[] currentAcceptedTypes = acceptedTypes.get();
-            Uri contentUri = contentInfo.getContentUri();
-            if (!hasAcceptedMimeType(contentInfo.getDescription(), currentAcceptedTypes)
-                || !ContentResolver.SCHEME_CONTENT.equals(contentUri.getScheme())
-                || isOwnContentProvider(packageManager, packageName, contentUri)) {
-                return false;
+            Uri uri = contentInfo.getContentUri();
+            // Consume rejected commits so the wrapped WebView cannot handle them a second time.
+            if (!hasAcceptedMimeType(contentInfo.getDescription(), currentAcceptedTypes)) {
+                postKeyboardContentError(KEYBOARD_CONTENT_ERROR_UNSUPPORTED_TYPE, "Unsupported keyboard content.", null, 0);
+                return true;
+            }
+            if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || TextUtils.isEmpty(uri.getAuthority())) {
+                postKeyboardPermissionDenied();
+                return true;
             }
 
             boolean grantReadPermission = (flags & InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
@@ -183,29 +192,44 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
                 try {
                     contentInfo.requestPermission();
                 } catch (RuntimeException e) {
-                    postKeyboardContentError(KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED, "Could not obtain permission to read keyboard content.", null, 0);
-                    return false;
+                    postKeyboardPermissionDenied();
+                    return true;
                 }
             }
 
-            KEYBOARD_CONTENT_EXECUTOR.execute(() -> readKeyboardContent(resolver, contentInfo, currentAcceptedTypes, maxBytes, grantReadPermission));
+            try {
+                KEYBOARD_CONTENT_EXECUTOR.execute(() ->
+                    readKeyboardContent(context, contentInfo, currentAcceptedTypes, maxBytes, grantReadPermission));
+            } catch (RejectedExecutionException e) {
+                if (grantReadPermission) {
+                    releaseKeyboardPermission(contentInfo);
+                }
+                postKeyboardContentError(KEYBOARD_CONTENT_ERROR_READ_FAILED, "Too many pending keyboard images.", null, 0);
+            }
             return true;
         });
     }
 
-    /**
-     * The content is read with the app's own identity, so without this check a keyboard could point
-     * the app at one of its own private providers (a FileProvider over its files directory, say) and
-     * get a private file inserted as an image. A provider that does not resolve is not the app's own.
-     */
-    private static boolean isOwnContentProvider(PackageManager packageManager, String packageName, Uri uri) {
-        String authority = uri.getAuthority();
-        if (authority == null) {
-            return true;
-        }
+    private void postKeyboardPermissionDenied() {
+        postKeyboardContentError(KEYBOARD_CONTENT_ERROR_PERMISSION_DENIED, "Could not obtain permission to read keyboard content.", null, 0);
+    }
 
-        ProviderInfo provider = packageManager.resolveContentProvider(authority, 0);
-        return provider != null && packageName.equals(provider.packageName);
+    private static void releaseKeyboardPermission(InputContentInfoCompat contentInfo) {
+        try {
+            contentInfo.releasePermission();
+        } catch (RuntimeException e) {
+            FLog.w("RNCWebView", "Could not release keyboard content permission.");
+        }
+    }
+
+    /** Require a URI-specific grant, including for keyboards that pre-grant access on older Android versions. */
+    private static boolean canReadKeyboardContent(Context context, Uri uri) {
+        if (context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        ProviderInfo provider = context.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+        return provider != null && provider.applicationInfo.uid != Process.myUid();
     }
 
     private static boolean hasAcceptedMimeType(ClipDescription description, @Nullable String[] acceptedTypes) {
@@ -231,19 +255,28 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
         return null;
     }
 
-    private void readKeyboardContent(ContentResolver resolver, InputContentInfoCompat contentInfo, @Nullable String[] acceptedTypes, long maxBytes, boolean releasePermission) {
+    private void readKeyboardContent(Context context, InputContentInfoCompat contentInfo, @Nullable String[] acceptedTypes, long maxBytes, boolean releasePermission) {
         ByteArrayOutputStream dataUrl = new ByteArrayOutputStream();
         long size = 0;
         try {
+            if (keyboardContentMimeTypes.get() != acceptedTypes) {
+                return;
+            }
+            Uri uri = contentInfo.getContentUri();
+            if (!canReadKeyboardContent(context, uri)) {
+                postKeyboardPermissionDenied();
+                return;
+            }
+            ContentResolver resolver = context.getContentResolver();
             // The keyboard declares the type in its description; trust the provider's type instead.
-            String mimeType = findAcceptedMimeType(resolver.getType(contentInfo.getContentUri()), acceptedTypes);
+            String mimeType = findAcceptedMimeType(resolver.getType(uri), acceptedTypes);
             if (mimeType == null) {
                 postKeyboardContentError(KEYBOARD_CONTENT_ERROR_UNSUPPORTED_TYPE, "Keyboard content is not of an accepted type.", null, 0);
                 return;
             }
 
             dataUrl.write(("data:" + mimeType + ";base64,").getBytes(StandardCharsets.US_ASCII));
-            try (InputStream input = resolver.openInputStream(contentInfo.getContentUri());
+            try (InputStream input = resolver.openInputStream(uri);
                  Base64OutputStream output = new Base64OutputStream(dataUrl, Base64.NO_WRAP)) {
                 if (input == null) {
                     throw new IOException("Content provider returned no stream.");
@@ -270,11 +303,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
             postKeyboardContentError(KEYBOARD_CONTENT_ERROR_READ_FAILED, "Could not read keyboard content.", null, 0);
         } finally {
             if (releasePermission) {
-                try {
-                    contentInfo.releasePermission();
-                } catch (RuntimeException e) {
-                    FLog.w("RNCWebView", "Could not release keyboard content permission.");
-                }
+                releaseKeyboardPermission(contentInfo);
             }
         }
     }
@@ -645,6 +674,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
 
     @Override
     public void destroy() {
+        keyboardContentMimeTypes.set(null);
         if (mWebChromeClient != null) {
             mWebChromeClient.onHideCustomView();
         }

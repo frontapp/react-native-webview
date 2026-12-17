@@ -608,7 +608,7 @@ On failure, `nativeEvent` contains `error` (a message) and `errorCode`:
 - `permissionDenied`: the app could not obtain permission to read the content.
 - `unsupportedType`: the content provider reports a type that does not match `keyboardContentMimeTypes`. The type the keyboard declares is only used to pick which commits to consider; the provider's type is what is checked and returned.
 
-Content whose URI points at one of the app's own content providers is refused without an event, because the app reads keyboard content with its own permissions.
+Only content URIs with an explicit read grant from a resolvable provider outside the app's UID are accepted. Keyboards can grant access in advance or through the input connection. Rejected commits are consumed and reported through the error event. The reader processes one item at a time and allows two waiting items across WebViews. Extra items receive `readFailed` immediately.
 
 | Type     | Required | Platform |
 | -------- | -------- | -------- |

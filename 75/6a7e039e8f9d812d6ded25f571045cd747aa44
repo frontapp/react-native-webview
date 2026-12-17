@@ -1,0 +1,21 @@
+android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+  s_5f5b2e9f02f742::t_aec92db4a4c968 6-7,14,73-76,85-87,175,179-187,195-196,200-208,213-221,223,225-232,258,262-270,272,279,306,677
+docs/Reference.md
+  s_5f5b2e9f02f742::t_fe71e417e458f5 611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "756a7e039e8f9d812d6ded25f571045cd747aa44",
+  "prompts": {},
+  "sessions": {
+    "s_5f5b2e9f02f742": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2820f-362e-7db2-8813-af9c9105e709",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "RoyEden <roy.eden@front.com>"
+    }
+  }
+}

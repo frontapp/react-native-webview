@@ -1,0 +1,39 @@
+android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+  s_2295716673bbc7::t_2dbb77d62aef6d 4-5,8-9,11-12,18-19,28-30,49,54,60-63,67-69,72-80,143-282
+android/src/main/java/com/reactnativecommunity/webview/events/TopKeyboardContentEvent.kt
+  s_fca22fab93c0b5::t_9d8cf279b7a9e5 1-17
+index.d.ts
+  s_2295716673bbc7::t_e97c81705d1590 6
+src/WebView.ios.tsx
+  s_fca22fab93c0b5::t_c08f2b482bf868 17,235
+src/WebView.macos.tsx
+  s_fca22fab93c0b5::t_eb2aeb47d118b0 15,199
+src/WebView.windows.tsx
+  s_fca22fab93c0b5::t_e3e52d3517a055 28,176
+src/index.ts
+  s_2295716673bbc7::t_f2e179145005d0 4-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6abc583be599bde2a76ec2236adfdd2eabc26aaa",
+  "prompts": {},
+  "sessions": {
+    "s_2295716673bbc7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27b04-5f3e-70a3-b420-713c36a2e5ec",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "RoyEden <roy.eden@front.com>"
+    },
+    "s_fca22fab93c0b5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27af9-2012-78d0-b20a-8cad358ed53a",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "RoyEden <roy.eden@front.com>"
+    }
+  }
+}
